@@ -1,15 +1,9 @@
 require('dotenv').config();
-console.log('Starting proceso-laboral service...');
-
 const fastify = require('fastify')({
-  logger: true
+  logger: process.env.NODE_ENV !== 'production'
 });
 const admin = require('firebase-admin');
-
-console.log('Initializing Firebase...');
-console.log('FIREBASE_PROJECT_ID:', process.env.FIREBASE_PROJECT_ID);
-console.log('FIREBASE_CLIENT_EMAIL:', process.env.FIREBASE_CLIENT_EMAIL);
-console.log('FIREBASE_PRIVATE_KEY exists:', !!process.env.FIREBASE_PRIVATE_KEY);
+const security = require('../../shared/security');
 
 let credential;
 if (process.env.FIREBASE_PRIVATE_KEY) {
@@ -26,49 +20,78 @@ if (process.env.FIREBASE_PRIVATE_KEY) {
 if (!admin.apps.length) {
   admin.initializeApp({ credential });
 }
-console.log('Firebase initialized successfully');
 
 const db = admin.firestore();
 
-// Habilitar CORS
-fastify.register(require('@fastify/cors'), {
-  origin: process.env.CORS_ORIGIN || '*',
-  methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH'],
-});
+// Configurar aplicación
+const setupApp = async () => {
+  // CORS
+  await fastify.register(require('@fastify/cors'), {
+    origin: process.env.CORS_ORIGIN || '*',
+    methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH'],
+    credentials: true
+  });
 
-// Configurar límite de tamaño para body (para archivos grandes)
-fastify.register(require('@fastify/formbody'));
+  // Configurar límite de tamaño para body (para archivos grandes)
+  await fastify.register(require('@fastify/formbody'));
 
-// Health check
-fastify.get('/health', async () => ({
-  status: 'healthy',
-  service: 'proceso-laboral',
-  timestamp: new Date().toISOString()
-}));
+  // Configurar todas las medidas de seguridad
+  await security.setupSecurity(fastify, db, {
+    enableJWT: true,
+    enableRateLimit: true,
+    enableCSRF: false,
+    enableSecurityHeaders: true,
+    enableAuditLog: true,
+    publicRoutes: ['/health', '/'],
+    rateLimitOptions: {
+      max: 60,
+      timeWindow: '1 minute'
+    }
+  });
 
-// Ruta raíz
-fastify.get('/', async () => ({
-  ok: true,
-  mensaje: 'Microservicio de Proceso Laboral - CAIL',
-  version: '1.0.0',
-  descripcion: 'Gestión de documentación para contratación laboral'
-}));
+  // Health check (pública)
+  fastify.get('/health', async () => ({
+    status: 'healthy',
+    service: 'proceso-laboral',
+    timestamp: new Date().toISOString()
+  }));
 
-// Registrar rutas de proceso laboral
-require('./proceso-laboral')(fastify, db);
+  // Ruta raíz (pública)
+  fastify.get('/', async () => ({
+    ok: true,
+    mensaje: 'Microservicio de Proceso Laboral - CAIL',
+    version: '1.0.0',
+    descripcion: 'Gestión de documentación para contratación laboral'
+  }));
 
-// Arrancar servidor
-const PORT = process.env.PROCESO_LABORAL_PORT || process.env.PORT || 3009;
+  // Registrar rutas de proceso laboral
+  require('./proceso-laboral')(fastify, db);
+};
+
+// Puerto
+const PORT = process.env.PROCESO_LABORAL_PORT || process.env.PORT || 3011;
 
 const start = async () => {
   try {
-    console.log(`Starting server on port ${PORT}...`);
+    await setupApp();
     await fastify.listen({ port: PORT, host: '0.0.0.0' });
-    console.log(`Server listening on port ${PORT}`);
+    fastify.log.info(`Microservicio de Proceso Laboral en puerto ${PORT}`);
+    fastify.log.info('✓ Seguridad habilitada: JWT, Rate Limiting, Security Headers, Audit Log');
   } catch (err) {
-    console.error('Server start error:', err);
+    fastify.log.error(err);
     process.exit(1);
   }
 };
 
+const gracefulShutdown = async (signal) => {
+  fastify.log.info(`Recibido ${signal}, cerrando servidor...`);
+  await fastify.close();
+  process.exit(0);
+};
+
+process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+process.on('SIGINT', () => gracefulShutdown('SIGINT'));
+
 start();
+
+module.exports = fastify;

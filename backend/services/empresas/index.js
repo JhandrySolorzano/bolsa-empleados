@@ -3,6 +3,7 @@ const fastify = require('fastify')({
   logger: process.env.NODE_ENV !== 'production'
 });
 const admin = require('firebase-admin');
+const security = require('../../shared/security');
 
 // Inicializar Firebase
 let credential;
@@ -29,29 +30,52 @@ if (!admin.apps.length) {
 
 const db = admin.firestore();
 
-// CORS
-fastify.register(require('@fastify/cors'), {
-  origin: process.env.CORS_ORIGIN || '*',
-  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
-});
+// Configurar seguridad (async)
+const setupApp = async () => {
+  // CORS
+  await fastify.register(require('@fastify/cors'), {
+    origin: process.env.CORS_ORIGIN || '*',
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
+    credentials: true
+  });
 
-// Health check
-fastify.get('/health', async () => ({
-  status: 'healthy',
-  service: 'empresas',
-  timestamp: new Date().toISOString()
-}));
+  // Configurar todas las medidas de seguridad
+  await security.setupSecurity(fastify, db, {
+    enableJWT: true,
+    enableRateLimit: true,
+    enableCSRF: false, // APIs REST generalmente no necesitan CSRF
+    enableSecurityHeaders: true,
+    enableAuditLog: true,
+    publicRoutes: ['/health', '/'],
+    rateLimitOptions: {
+      max: 60, // 60 requests por minuto para endpoints normales
+      timeWindow: '1 minute'
+    }
+  });
 
-// Registrar rutas de empresas
-require('./empresa')(fastify, db);
+  // Health check (pública)
+  fastify.get('/health', async () => ({
+    status: 'healthy',
+    service: 'empresas',
+    timestamp: new Date().toISOString()
+  }));
+
+  // Registrar rutas de empresas
+  require('./empresa')(fastify, db);
+};
 
 // Puerto
 const PORT = process.env.EMPRESAS_PORT || process.env.PORT || 3001;
 
 const start = async () => {
   try {
+    // Configurar aplicación primero
+    await setupApp();
+
+    // Luego iniciar servidor
     await fastify.listen({ port: PORT, host: '0.0.0.0' });
     fastify.log.info(`Microservicio Empresas corriendo en puerto ${PORT}`);
+    fastify.log.info('✓ Seguridad habilitada: JWT, Rate Limiting, Security Headers, Audit Log');
   } catch (err) {
     fastify.log.error(err);
     process.exit(1);

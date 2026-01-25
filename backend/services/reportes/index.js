@@ -3,6 +3,7 @@ const fastify = require('fastify')({
   logger: process.env.NODE_ENV !== 'production'
 });
 const admin = require('firebase-admin');
+const security = require('../../shared/security');
 
 // Inicializar Firebase
 let credential;
@@ -28,43 +29,63 @@ if (!admin.apps.length) {
 
 const db = admin.firestore();
 
-// CORS
-fastify.register(require('@fastify/cors'), {
-  origin: process.env.CORS_ORIGIN || '*',
-  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
-});
+// Configurar aplicación
+const setupApp = async () => {
+  // CORS
+  await fastify.register(require('@fastify/cors'), {
+    origin: process.env.CORS_ORIGIN || '*',
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
+    credentials: true
+  });
 
-// Health check
-fastify.get('/health', async () => ({
-  status: 'healthy',
-  service: 'reportes',
-  timestamp: new Date().toISOString()
-}));
+  // Configurar todas las medidas de seguridad
+  await security.setupSecurity(fastify, db, {
+    enableJWT: true,
+    enableRateLimit: true,
+    enableCSRF: false,
+    enableSecurityHeaders: true,
+    enableAuditLog: true,
+    publicRoutes: ['/health'],
+    rateLimitOptions: {
+      max: 60,
+      timeWindow: '1 minute'
+    }
+  });
 
-// Registrar rutas
-require('./reportes')(fastify, db);
+  // Health check (pública)
+  fastify.get('/health', async () => ({
+    status: 'healthy',
+    service: 'reportes',
+    timestamp: new Date().toISOString()
+  }));
+
+  // Registrar rutas
+  require('./reportes')(fastify, db);
+};
 
 // Puerto
 const PORT = process.env.REPORTES_PORT || process.env.PORT || 3007;
 
 const start = async () => {
   try {
+    await setupApp();
     await fastify.listen({ port: PORT, host: '0.0.0.0' });
     fastify.log.info(`Microservicio Reportes corriendo en puerto ${PORT}`);
+    fastify.log.info('✓ Seguridad habilitada: JWT, Rate Limiting, Security Headers, Audit Log');
   } catch (err) {
     fastify.log.error(err);
     process.exit(1);
   }
 };
 
-process.on('SIGTERM', async () => {
+const gracefulShutdown = async (signal) => {
+  fastify.log.info(`Recibido ${signal}, cerrando servidor...`);
   await fastify.close();
   process.exit(0);
-});
-process.on('SIGINT', async () => {
-  await fastify.close();
-  process.exit(0);
-});
+};
+
+process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+process.on('SIGINT', () => gracefulShutdown('SIGINT'));
 
 start();
 

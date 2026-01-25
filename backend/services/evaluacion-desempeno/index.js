@@ -3,55 +3,92 @@ const fastify = require('fastify')({
   logger: process.env.NODE_ENV !== 'production'
 });
 const admin = require('firebase-admin');
+const security = require('../../shared/security');
 
 let credential;
 
 if (process.env.FIREBASE_PRIVATE_KEY) {
-  // Usar variables de entorno (Docker / producción)
   credential = admin.credential.cert({
     projectId: process.env.FIREBASE_PROJECT_ID,
     privateKey: process.env.FIREBASE_PRIVATE_KEY.replace(/\\n/g, '\n'),
     clientEmail: process.env.FIREBASE_CLIENT_EMAIL,
   });
 } else {
-  // Fallback para correr localmente sin Docker
   const serviceAccount = require('../../../database/firestore/serviceAccountKey.json');
   credential = admin.credential.cert(serviceAccount);
 }
 
-admin.initializeApp({
-  credential
-});
+if (!admin.apps.length) {
+  admin.initializeApp({ credential });
+}
 
 const db = admin.firestore();
 
-// Habilitar CORS
-fastify.register(require('@fastify/cors'), {
-  origin: process.env.CORS_ORIGIN || '*',
-  methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH'],
-});
+// Configurar aplicación
+const setupApp = async () => {
+  // CORS
+  await fastify.register(require('@fastify/cors'), {
+    origin: process.env.CORS_ORIGIN || '*',
+    methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH'],
+    credentials: true
+  });
 
-// Ruta de health check
-fastify.get('/', async () => ({
-  ok: true,
-  mensaje: 'Microservicio de Evaluación de Desempeño - CAIL',
-  version: '1.0.0'
-}));
+  // Configurar todas las medidas de seguridad
+  await security.setupSecurity(fastify, db, {
+    enableJWT: true,
+    enableRateLimit: true,
+    enableCSRF: false,
+    enableSecurityHeaders: true,
+    enableAuditLog: true,
+    publicRoutes: ['/health', '/'],
+    rateLimitOptions: {
+      max: 60,
+      timeWindow: '1 minute'
+    }
+  });
 
-// Registrar rutas de evaluación de desempeño
-require('./evaluacion-desempeno')(fastify, db);
+  // Health check (pública)
+  fastify.get('/health', async () => ({
+    status: 'healthy',
+    service: 'evaluacion-desempeno',
+    timestamp: new Date().toISOString()
+  }));
 
-// Arrancar servidor
+  // Ruta raíz (pública)
+  fastify.get('/', async () => ({
+    ok: true,
+    mensaje: 'Microservicio de Evaluación de Desempeño - CAIL',
+    version: '1.0.0'
+  }));
+
+  // Registrar rutas de evaluación de desempeño
+  require('./evaluacion-desempeno')(fastify, db);
+};
+
+// Puerto
 const PORT = process.env.EVALUACION_PORT || process.env.PORT || 3008;
 
 const start = async () => {
   try {
+    await setupApp();
     await fastify.listen({ port: PORT, host: '0.0.0.0' });
     fastify.log.info(`Microservicio de Evaluación de Desempeño en puerto ${PORT}`);
+    fastify.log.info('✓ Seguridad habilitada: JWT, Rate Limiting, Security Headers, Audit Log');
   } catch (err) {
     fastify.log.error(err);
     process.exit(1);
   }
 };
 
+const gracefulShutdown = async (signal) => {
+  fastify.log.info(`Recibido ${signal}, cerrando servidor...`);
+  await fastify.close();
+  process.exit(0);
+};
+
+process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+process.on('SIGINT', () => gracefulShutdown('SIGINT'));
+
 start();
+
+module.exports = fastify;
