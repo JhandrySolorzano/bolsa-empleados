@@ -25,8 +25,9 @@ async function setupCSRF(fastify, options = {}) {
   // Primero registrar el plugin de cookies si no está registrado
   if (!fastify.hasPlugin('@fastify/cookie')) {
     if (!process.env.COOKIE_SECRET) {
-      fastify.log.error('ERROR: COOKIE_SECRET no está definido en las variables de entorno');
-      process.exit(1);
+      const errorMessage = 'COOKIE_SECRET no está definido en las variables de entorno';
+      fastify.log.error(errorMessage);
+      throw new Error(errorMessage);
     }
 
     await fastify.register(require('@fastify/cookie'), {

@@ -10,8 +10,9 @@
 async function setupJWT(fastify) {
   // Validar que JWT_SECRET esté configurado
   if (!process.env.JWT_SECRET) {
-    fastify.log.error('ERROR: JWT_SECRET no está definido en las variables de entorno');
-    process.exit(1);
+    const errorMessage = 'JWT_SECRET no está definido en las variables de entorno';
+    fastify.log.error(errorMessage);
+    throw new Error(errorMessage);
   }
 
   await fastify.register(require('@fastify/jwt'), {

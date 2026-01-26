@@ -49,6 +49,16 @@ out/
 coverage/
 .nyc_output/
 
+# SonarQube
+.sonar/
+.sonarqube/
+.scannerwork/
+sonar-scanner.properties
+
+# Backup files (from refactoring)
+*.backup
+**/*.backup
+
 # Cache
 .cache/
 .npm/
