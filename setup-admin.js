@@ -1,13 +1,21 @@
 // Script para crear el administrador inicial
+require('dotenv').config();
 const https = require('https');
 
+// Validar variables de entorno requeridas
+if (!process.env.ADMIN_SETUP_KEY) {
+  console.error('ERROR: ADMIN_SETUP_KEY no está definido en las variables de entorno');
+  console.error('Por favor, configura ADMIN_SETUP_KEY en tu archivo .env');
+  process.exit(1);
+}
+
 const data = JSON.stringify({
-  cedula: "1234567890",
-  nombre: "Administrador",
-  apellido: "CAIL",
-  email: "admin@cail.com",
-  password: "AdminCAIL2024!",
-  claveSetup: "CAIL-SETUP-2024"
+  cedula: process.env.ADMIN_CEDULA || "1234567890",
+  nombre: process.env.ADMIN_NOMBRE || "Administrador",
+  apellido: process.env.ADMIN_APELLIDO || "CAIL",
+  email: process.env.ADMIN_EMAIL || "admin@cail.com",
+  password: process.env.ADMIN_PASSWORD || "AdminCAIL2024!",
+  claveSetup: process.env.ADMIN_SETUP_KEY
 });
 
 const options = {

@@ -1,71 +1,60 @@
+/**
+ * Microservicio de Matching - Bolsa de Empleados
+ * Versión refactorizada con módulos compartidos (SonarQube compliant)
+ */
+
 require('dotenv').config();
 const fastify = require('fastify')({
   logger: process.env.NODE_ENV !== 'production'
 });
-const admin = require('firebase-admin');
+
+// Módulos compartidos
+const { initializeFirebase } = require('../../shared/firebase');
+const { configureMicroservice } = require('../../shared/service-setup');
 
 // Inicializar Firebase
-let credential;
-if (process.env.FIREBASE_PRIVATE_KEY) {
-  credential = admin.credential.cert({
-    projectId: process.env.FIREBASE_PROJECT_ID,
-    privateKey: process.env.FIREBASE_PRIVATE_KEY.replace(/\\n/g, '\n'),
-    clientEmail: process.env.FIREBASE_CLIENT_EMAIL,
-  });
-} else {
-  let serviceAccount;
+const { db } = initializeFirebase({
+  serviceAccountPath: process.env.SERVICE_ACCOUNT_PATH
+});
+
+// Configuración del servicio
+const SERVICE_NAME = 'matching';
+const PORT = parseInt(process.env.MATCHING_PORT || process.env.PORT || '3004', 10);
+
+// Función principal
+async function main() {
   try {
-    serviceAccount = require('./serviceAccountKey.json');
-  } catch {
-    serviceAccount = require('../../../database/firestore/serviceAccountKey.json');
+    // Configurar microservicio con seguridad completa
+    const service = await configureMicroservice(fastify, db, {
+      serviceName: SERVICE_NAME,
+      port: PORT,
+      publicRoutes: ['/health', '/'],
+      requiredEnvVars: [], // JWT_SECRET y otros se validan en setupService
+      enableJWT: true,
+      enableRateLimit: true,
+      enableSecurityHeaders: true,
+      enableAuditLog: true,
+      rateLimitOptions: {
+        max: 60,
+        timeWindow: '1 minute'
+      },
+      setupRoutes: () => {
+        // Registrar rutas del servicio
+        require('./matching')(fastify, db);
+      }
+    });
+
+    // Iniciar servidor
+    await service.start();
+
+  } catch (error) {
+    fastify.log.error('Error fatal al iniciar el servicio:', error);
+    // El proceso terminará por el error no capturado
+    throw error;
   }
-  credential = admin.credential.cert(serviceAccount);
 }
 
-if (!admin.apps.length) {
-  admin.initializeApp({ credential });
-}
-
-const db = admin.firestore();
-
-// CORS
-fastify.register(require('@fastify/cors'), {
-  origin: process.env.CORS_ORIGIN || '*',
-  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
-});
-
-// Health check
-fastify.get('/health', async () => ({
-  status: 'healthy',
-  service: 'matching',
-  timestamp: new Date().toISOString()
-}));
-
-// Registrar rutas
-require('./matching')(fastify, db);
-
-// Puerto
-const PORT = process.env.MATCHING_PORT || process.env.PORT || 3005;
-
-const start = async () => {
-  try {
-    await fastify.listen({ port: PORT, host: '0.0.0.0' });
-    fastify.log.info(`Microservicio Matching corriendo en puerto ${PORT}`);
-  } catch (err) {
-    fastify.log.error(err);
-    process.exit(1);
-  }
-};
-
-process.on('SIGTERM', async () => {
-  await fastify.close();
-  process.exit(0);
-});
-process.on('SIGINT', async () => {
-  await fastify.close();
-  process.exit(0);
-});
-
-start();
+// Iniciar aplicación
+main();
 
 module.exports = fastify;

@@ -1,71 +1,52 @@
+/**
+ * Microservicio de Reportes - Bolsa de Empleados
+ * Versión refactorizada con módulos compartidos (SonarQube compliant)
+ */
+
 require('dotenv').config();
 const fastify = require('fastify')({
   logger: process.env.NODE_ENV !== 'production'
 });
-const admin = require('firebase-admin');
+
+// Módulos compartidos
+const { initializeFirebase } = require('../../shared/firebase');
+const { configureMicroservice } = require('../../shared/service-setup');
 
 // Inicializar Firebase
-let credential;
-if (process.env.FIREBASE_PRIVATE_KEY) {
-  credential = admin.credential.cert({
-    projectId: process.env.FIREBASE_PROJECT_ID,
-    privateKey: process.env.FIREBASE_PRIVATE_KEY.replace(/\\n/g, '\n'),
-    clientEmail: process.env.FIREBASE_CLIENT_EMAIL,
-  });
-} else {
-  let serviceAccount;
+const { db } = initializeFirebase({
+  serviceAccountPath: process.env.SERVICE_ACCOUNT_PATH
+});
+
+// Configuración del servicio
+const SERVICE_NAME = 'reportes';
+const PORT = parseInt(process.env.REPORTES_PORT || process.env.PORT || '3005', 10);
+
+// Función principal
+async function main() {
   try {
-    serviceAccount = require('./serviceAccountKey.json');
-  } catch {
-    serviceAccount = require('../../../database/firestore/serviceAccountKey.json');
+    const service = await configureMicroservice(fastify, db, {
+      serviceName: SERVICE_NAME,
+      port: PORT,
+      publicRoutes: ['/health', '/'],
+      enableJWT: true,
+      enableRateLimit: true,
+      enableSecurityHeaders: true,
+      enableAuditLog: true,
+      rateLimitOptions: {
+        max: 60,
+        timeWindow: '1 minute'
+      },
+      setupRoutes: () => {
+        require('./reportes')(fastify, db);
+      }
+    });
+
+    await service.start();
+  } catch (error) {
+    fastify.log.error('Error fatal al iniciar el servicio:', error);
+    throw error;
   }
-  credential = admin.credential.cert(serviceAccount);
 }
 
-if (!admin.apps.length) {
-  admin.initializeApp({ credential });
-}
-
-const db = admin.firestore();
-
-// CORS
-fastify.register(require('@fastify/cors'), {
-  origin: process.env.CORS_ORIGIN || '*',
-  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
-});
-
-// Health check
-fastify.get('/health', async () => ({
-  status: 'healthy',
-  service: 'reportes',
-  timestamp: new Date().toISOString()
-}));
-
-// Registrar rutas
-require('./reportes')(fastify, db);
-
-// Puerto
-const PORT = process.env.REPORTES_PORT || process.env.PORT || 3007;
-
-const start = async () => {
-  try {
-    await fastify.listen({ port: PORT, host: '0.0.0.0' });
-    fastify.log.info(`Microservicio Reportes corriendo en puerto ${PORT}`);
-  } catch (err) {
-    fastify.log.error(err);
-    process.exit(1);
-  }
-};
-
-process.on('SIGTERM', async () => {
-  await fastify.close();
-  process.exit(0);
-});
-process.on('SIGINT', async () => {
-  await fastify.close();
-  process.exit(0);
-});
-
-start();
-
+main();
 module.exports = fastify;

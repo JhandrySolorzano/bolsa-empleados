@@ -1,57 +1,52 @@
+/**
+ * Microservicio de Evaluación Desempeño - Bolsa de Empleados
+ * Versión refactorizada con módulos compartidos (SonarQube compliant)
+ */
+
 require('dotenv').config();
 const fastify = require('fastify')({
   logger: process.env.NODE_ENV !== 'production'
 });
-const admin = require('firebase-admin');
 
-let credential;
+// Módulos compartidos
+const { initializeFirebase } = require('../../shared/firebase');
+const { configureMicroservice } = require('../../shared/service-setup');
 
-if (process.env.FIREBASE_PRIVATE_KEY) {
-  // Usar variables de entorno (Docker / producción)
-  credential = admin.credential.cert({
-    projectId: process.env.FIREBASE_PROJECT_ID,
-    privateKey: process.env.FIREBASE_PRIVATE_KEY.replace(/\\n/g, '\n'),
-    clientEmail: process.env.FIREBASE_CLIENT_EMAIL,
-  });
-} else {
-  // Fallback para correr localmente sin Docker
-  const serviceAccount = require('../../../database/firestore/serviceAccountKey.json');
-  credential = admin.credential.cert(serviceAccount);
+// Inicializar Firebase
+const { db } = initializeFirebase({
+  serviceAccountPath: process.env.SERVICE_ACCOUNT_PATH
+});
+
+// Configuración del servicio
+const SERVICE_NAME = 'evaluacion-desempeno';
+const PORT = parseInt(process.env.EVALUACION_DESEMPENO_PORT || process.env.PORT || '3009', 10);
+
+// Función principal
+async function main() {
+  try {
+    const service = await configureMicroservice(fastify, db, {
+      serviceName: SERVICE_NAME,
+      port: PORT,
+      publicRoutes: ['/health', '/'],
+      enableJWT: true,
+      enableRateLimit: true,
+      enableSecurityHeaders: true,
+      enableAuditLog: true,
+      rateLimitOptions: {
+        max: 60,
+        timeWindow: '1 minute'
+      },
+      setupRoutes: () => {
+        require('./evaluacion')(fastify, db);
+      }
+    });
+
+    await service.start();
+  } catch (error) {
+    fastify.log.error('Error fatal al iniciar el servicio:', error);
+    throw error;
+  }
 }
 
-admin.initializeApp({
-  credential
-});
-
-const db = admin.firestore();
-
-// Habilitar CORS
-fastify.register(require('@fastify/cors'), {
-  origin: process.env.CORS_ORIGIN || '*',
-  methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH'],
-});
-
-// Ruta de health check
-fastify.get('/', async () => ({
-  ok: true,
-  mensaje: 'Microservicio de Evaluación de Desempeño - CAIL',
-  version: '1.0.0'
-}));
-
-// Registrar rutas de evaluación de desempeño
-require('./evaluacion-desempeno')(fastify, db);
-
-// Arrancar servidor
-const PORT = process.env.EVALUACION_PORT || process.env.PORT || 3008;
-
-const start = async () => {
-  try {
-    await fastify.listen({ port: PORT, host: '0.0.0.0' });
-    fastify.log.info(`Microservicio de Evaluación de Desempeño en puerto ${PORT}`);
-  } catch (err) {
-    fastify.log.error(err);
-    process.exit(1);
-  }
-};
-
-start();
+main();
+module.exports = fastify;

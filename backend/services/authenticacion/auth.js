@@ -367,6 +367,12 @@ module.exports = function (fastify, db) {
           password: { type: 'string' }
         }
       }
+    },
+    config: {
+      rateLimit: {
+        max: 5, // Máximo 5 intentos de login
+        timeWindow: '1 minute' // Por minuto
+      }
     }
   }, async (request, reply) => {
     try {
@@ -433,7 +439,7 @@ module.exports = function (fastify, db) {
         userAgent: request.headers['user-agent'] || 'unknown',
         ip: request.ip,
         fechaCreacion: serverTimestamp(),
-        fechaExpiracion: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString()
+        fechaExpiracion: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString()
       });
 
       const { password: _, ...userWithoutPassword } = userData;
@@ -602,6 +608,12 @@ module.exports = function (fastify, db) {
           refreshToken: { type: 'string' }
         }
       }
+    },
+    config: {
+      rateLimit: {
+        max: 10, // Máximo 10 refreshes
+        timeWindow: '1 minute' // Por minuto
+      }
     }
   }, async (request, reply) => {
     try {
@@ -645,7 +657,7 @@ module.exports = function (fastify, db) {
         userAgent: request.headers['user-agent'] || 'unknown',
         ip: request.ip,
         fechaCreacion: serverTimestamp(),
-        fechaExpiracion: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString()
+        fechaExpiracion: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString()
       });
 
       return reply.send({
@@ -729,14 +741,25 @@ module.exports = function (fastify, db) {
           claveSetup: { type: 'string' }
         }
       }
+    },
+    config: {
+      rateLimit: {
+        max: 3, // Máximo 3 intentos de setup
+        timeWindow: '5 minutes' // Por 5 minutos (muy restringido)
+      }
     }
   }, async (request, reply) => {
     try {
       const { cedula, nombre, email, password, claveSetup } = request.body;
 
       // Verificar clave de setup
-      const CLAVE_SETUP = process.env.ADMIN_SETUP_KEY || 'CAIL-SETUP-2024';
-      if (claveSetup !== CLAVE_SETUP) {
+      if (!process.env.ADMIN_SETUP_KEY) {
+        return reply.status(500).send({
+          error: 'ADMIN_SETUP_KEY no está configurado en el servidor'
+        });
+      }
+
+      if (claveSetup !== process.env.ADMIN_SETUP_KEY) {
         return reply.status(403).send({ error: 'Clave de setup inválida' });
       }
 
